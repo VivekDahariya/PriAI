@@ -8,7 +8,7 @@ from app.compiler.relation_builder import RelationBuilder
 from app.compiler.concept_builder import ConceptBuilder
 from app.compiler.concept_relation_builder import ConceptRelationBuilder
 from app.compiler.concept_extractor import ConceptExtractor
-
+from app.compiler.concept_graph_optimizer import ConceptGraphOptimizer
 from app.hkr.manager import HKRManager
 from app.hkr.dictionary import KnowledgeDictionary
 
@@ -28,6 +28,8 @@ class KnowledgeCompiler:
         self.extractor = ConceptExtractor()
 
         self.concept_relation_builder = ConceptRelationBuilder()
+
+        self.graph_optimizer = ConceptGraphOptimizer()
 
     def compile(
 
@@ -138,6 +140,7 @@ class KnowledgeCompiler:
 
         concepts = self.concept_builder.build()
 
+
         concept_relations = self.concept_relation_builder.build(
 
             concepts,
@@ -145,6 +148,19 @@ class KnowledgeCompiler:
             units
 
         )
+
+
+        optimized_graph = self.graph_optimizer.optimize(
+
+            concepts=concepts,
+
+            relations=concept_relations
+
+        )
+
+
+        concept_relations = optimized_graph["relations"]
+
 
         return CompiledKnowledge(
 
