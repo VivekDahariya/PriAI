@@ -1,15 +1,18 @@
 from app.memory.query_processor import QueryProcessor
 from app.memory.retriever import Retriever
-from app.memory.answer_engine import AnswerEngine
+from app.memory.answer_planner import AnswerPlanner
+from app.memory.answer_verbalizer import AnswerVerbalizer
 
+from app.reasoning.graph_reasoner import GraphReasoner
 
 
 class KnowledgeChatEngine:
 
-
     def __init__(
         self,
-        index
+        index,
+        concepts,
+        relations
     ):
 
         self.query_processor = QueryProcessor()
@@ -18,38 +21,42 @@ class KnowledgeChatEngine:
             index
         )
 
-        self.answer_engine = AnswerEngine()
+        self.planner = AnswerPlanner()
 
+        self.verbalizer = AnswerVerbalizer()
 
+        self.reasoner = GraphReasoner(
+            concepts,
+            relations
+        )
 
-    # =====================================================
-    # Ask question
-    # =====================================================
+        self.concepts = concepts
+
+        self.relations = relations
+
+        self.concept_ids = {
+
+            concept.name.lower():
+                concept.id
+
+            for concept in concepts
+
+        }
+
 
     def ask(
         self,
         question: str
     ):
 
-
-        # --------------------------------
-        # Query understanding
-        # --------------------------------
-
         query = self.query_processor.process(
             question
         )
 
 
-
-        # --------------------------------
-        # Retrieval
-        # --------------------------------
-
         result = self.retriever.retrieve(
             query["search_term"]
         )
-
 
 
         if result is None:
@@ -59,14 +66,18 @@ class KnowledgeChatEngine:
             )
 
 
+        plan = self.planner.build(
 
-        # --------------------------------
-        # Answer generation
-        # --------------------------------
+            result["knowledge"],
 
-        return self.answer_engine.generate(
+            intent=query["intent"]
 
-            knowledge=result["knowledge"],
+        )
+
+
+        return self.verbalizer.verbalize(
+
+            plan,
 
             intent=query["intent"]
 
