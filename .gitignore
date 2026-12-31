@@ -13,3 +13,5 @@ backend/registry.json
 
 # macOS
 .DS_Store
+# The Mac app
+release/
