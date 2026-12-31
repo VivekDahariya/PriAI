@@ -1,5 +1,6 @@
-from sentence_transformers import SentenceTransformer
+from app.embeddings.model import load_embedding_model
 
+from app.retrieval.confidence import assess, drop_weak_chunks
 from app.retrieval.ranker import HybridRanker
 from app.retrieval.graph_retriever import GraphRetriever
 from app.retrieval.concept_retriever import ConceptRetriever
@@ -8,14 +9,15 @@ from app.compiler.concept_extractor import ConceptExtractor
 
 from app.storage.chroma import ChromaVectorStore
 
+# About three pages. The model can read a file like that as a whole.
+SHORT_FILE_CHUNKS = 8
+
 
 class RetrievalService:
 
     def __init__(self):
 
-        self.embedding_model = SentenceTransformer(
-            "BAAI/bge-small-en-v1.5"
-        )
+        self.embedding_model = load_embedding_model()
 
         self.graph = GraphRetriever()
 
@@ -40,35 +42,11 @@ class RetrievalService:
             return 0
 
 
+        # ChromaDB returns squared distances between unit vectors,
+        # so this is the cosine similarity.
         return max(
             0,
-            1 - distance
-        )
-
-
-    # ---------------------------------------------------------
-    # Graph score
-    # ---------------------------------------------------------
-
-    def calculate_graph_score(
-        self,
-        weight,
-        confidence
-    ):
-
-        if weight is None:
-
-            return 0
-
-
-        if confidence is None:
-
-            confidence = 1.0
-
-
-        return (
-            weight *
-            confidence
+            1 - distance / 2
         )
 
 
@@ -81,10 +59,35 @@ class RetrievalService:
         ai_id: str,
         question: str,
         top_k: int = 10
+    ) -> list[dict]:
+
+        chunks, _ = self.retrieve_with_confidence(
+            ai_id,
+            question,
+            top_k
+        )
+
+        return chunks
+
+
+    def retrieve_with_confidence(
+        self,
+        ai_id: str,
+        question: str,
+        top_k: int = 10
     ):
 
         store = ChromaVectorStore(
             ai_id
+        )
+
+
+        query_embedding = (
+            self.embedding_model.encode(
+
+                question
+
+            ).tolist()
         )
 
 
@@ -128,9 +131,8 @@ class RetrievalService:
 
             concept_chunks = (
                 store.get_by_knowledge_units(
-
-                    concept_unit_ids
-
+                    concept_unit_ids,
+                    query_embedding
                 )
             )
 
@@ -154,14 +156,6 @@ class RetrievalService:
         # =====================================================
         # 2. Vector Retrieval
         # =====================================================
-
-        query_embedding = (
-            self.embedding_model.encode(
-
-                question
-
-            ).tolist()
-        )
 
 
         vector_results = store.search(
@@ -278,6 +272,20 @@ class RetrievalService:
                                     "chunk"
                                 ),
 
+                            "page": chunk.get("page"),
+
+                            "last_page": chunk.get("last_page"),
+
+                            "chapter": chunk.get("chapter"),
+
+                            "name": chunk.get("name"),
+
+                            "sheet": chunk.get("sheet"),
+
+                            "row": chunk.get("row"),
+
+                            "last_row": chunk.get("last_row"),
+
                             "knowledge_unit_id":
                                 knowledge_unit_id,
 
@@ -288,14 +296,10 @@ class RetrievalService:
 
                         },
 
-                    # Concept retrieval is already
-                    # a strong semantic signal.
-
                     "distance":
-                        0.20,
-
-                    "vector_score":
-                        0.80,
+                        chunk.get(
+                            "distance"
+                        ),
 
                     "hkr_node_id":
                         chunk.get(
@@ -395,9 +399,8 @@ class RetrievalService:
 
             graph_chunks = (
                 store.get_by_hkr_nodes(
-
-                    expanded_node_ids
-
+                    expanded_node_ids,
+                    query_embedding
                 )
             )
 
@@ -432,50 +435,17 @@ class RetrievalService:
 
 
             vector_score = (
-                result.get(
-                    "vector_score"
-                )
-            )
-
-
-            if vector_score is None:
-
-                vector_score = (
-                    self.calculate_vector_score(
-
-                        result.get(
-                            "distance"
-                        )
-
+                self.calculate_vector_score(
+                    result.get(
+                        "distance"
                     )
                 )
+            )
 
 
             concept_score = result.get(
                 "concept_score",
                 0
-            )
-
-
-            graph_score = result.get(
-                "graph_score",
-                0
-            )
-
-
-            # Hybrid retrieval score.
-            #
-            # Concept results get a meaningful score
-            # instead of being treated as plain vector hits.
-
-            retrieval_score = max(
-
-                vector_score,
-
-                concept_score,
-
-                graph_score
-
             )
 
 
@@ -498,6 +468,20 @@ class RetrievalService:
                         metadata.get(
                             "chunk"
                         ),
+
+                    "page": metadata.get("page"),
+
+                    "last_page": metadata.get("last_page"),
+
+                    "chapter": metadata.get("chapter"),
+
+                    "name": metadata.get("name"),
+
+                    "sheet": metadata.get("sheet"),
+
+                    "row": metadata.get("row"),
+
+                    "last_row": metadata.get("last_row"),
 
                     "distance":
                         result.get(
@@ -528,12 +512,6 @@ class RetrievalService:
                         result.get(
                             "concept_relation"
                         ),
-
-                    "graph_score":
-                        graph_score,
-
-                    "retrieval_score":
-                        retrieval_score,
 
                     "from_graph":
                         False
@@ -583,21 +561,6 @@ class RetrievalService:
             )
 
 
-            graph_score = (
-                self.calculate_graph_score(
-
-                    graph_metadata.get(
-                        "weight"
-                    ),
-
-                    graph_metadata.get(
-                        "confidence"
-                    )
-
-                )
-            )
-
-
             retrieved.append(
 
                 {
@@ -618,19 +581,39 @@ class RetrievalService:
                             "chunk"
                         ),
 
+                    "page": chunk.get("page"),
+
+                    "last_page": chunk.get("last_page"),
+
+                    "chapter": chunk.get("chapter"),
+
+                    "name": chunk.get("name"),
+
+                    "sheet": chunk.get("sheet"),
+
+                    "row": chunk.get("row"),
+
+                    "last_row": chunk.get("last_row"),
+
                     "knowledge_unit_id":
                         chunk.get(
                             "knowledge_unit_id"
                         ),
 
                     "distance":
-                        None,
+                        chunk.get(
+                            "distance"
+                        ),
 
                     "hkr_node_id":
                         node_id,
 
                     "vector_score":
-                        0,
+                        self.calculate_vector_score(
+                            chunk.get(
+                                "distance"
+                            )
+                        ),
 
                     "concept_score":
                         0,
@@ -650,11 +633,6 @@ class RetrievalService:
                             "confidence"
                         ),
 
-                    "graph_score":
-                        graph_score,
-
-                    "retrieval_score":
-                        graph_score,
 
                     "from_graph":
                         True,
@@ -676,8 +654,56 @@ class RetrievalService:
         # 7. Final Hybrid Ranking
         # =====================================================
 
-        return self.ranker.rank(
-
+        ranked = self.ranker.rank(
             retrieved
-
         )
+
+        chunk_count = store.count()
+
+        return (
+            self._with_whole_short_file(
+                store,
+                query_embedding,
+                drop_weak_chunks(ranked, chunk_count)
+            ),
+            assess(ranked, chunk_count)
+        )
+
+
+    def _with_whole_short_file(
+        self,
+        store: ChromaVectorStore,
+        query_embedding: list[float],
+        chunks: list[dict]
+    ) -> list[dict]:
+        """
+        If the best match is from a short file, use all of that file.
+
+        In a letter or a certificate, the date or the name stands alone in
+        another part than the one that looks most like the question.
+        """
+
+        source = chunks[0].get("source") if chunks else None
+
+        if not source:
+            return chunks
+
+        known = {chunk["knowledge_unit_id"]: chunk for chunk in chunks}
+
+        whole = [
+            {
+                **chunk,
+                "vector_score": self.calculate_vector_score(chunk["distance"]),
+                "concept_score": 0,
+                "from_graph": False,
+                **known.get(chunk["knowledge_unit_id"], {}),
+                "is_whole_file": True
+            }
+            for chunk in store.get_short_file(source, query_embedding, SHORT_FILE_CHUNKS)
+        ]
+
+        used = {chunk["knowledge_unit_id"] for chunk in whole}
+
+        return self.ranker.rank(whole) + [
+            chunk for chunk in chunks if chunk["knowledge_unit_id"] not in used
+        ]

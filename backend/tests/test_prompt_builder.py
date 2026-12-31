@@ -12,7 +12,7 @@ contexts = [
 
 ]
 
-builder = PromptBuilder()
+builder = PromptBuilder(nlp=None)
 
 prompt = builder.build(
 

@@ -1,35 +1,59 @@
 class CoreferenceResolver:
 
 
+    PRONOUNS = (
+        "It ",
+        "it ",
+        "This ",
+        "this ",
+        "That ",
+        "that ",
+    )
+
+
     def resolve(
         self,
         sentences
     ):
 
-        resolved=[]
+        resolved = []
 
-        last_concept=None
+        last_concept = None
 
 
         for sentence in sentences:
 
-            if sentence.startswith(
-                ("It ", "it ")
+
+            stripped = sentence.strip()
+
+
+            # ---------------------------------
+            # Replace references
+            # ---------------------------------
+
+            if stripped.startswith(
+                self.PRONOUNS
             ):
 
                 if last_concept:
 
-                    sentence = sentence.replace(
-                        "It",
+                    sentence = (
                         last_concept
+                        +
+                        sentence[len(stripped.split()[0]):]
                     )
+
 
             else:
 
-                words = sentence.split()
+                concept = self.extract_subject(
+                    sentence
+                )
 
-                if len(words)>1:
-                    last_concept = words[0] + " " + words[1]
+
+                if concept:
+
+                    last_concept = concept
 
 
             resolved.append(
@@ -38,3 +62,39 @@ class CoreferenceResolver:
 
 
         return resolved
+
+
+
+    def extract_subject(
+        self,
+        sentence
+    ):
+
+        words = sentence.split()
+
+
+        if len(words) < 2:
+
+            return None
+
+
+        stopwords = {
+
+            "The",
+            "A",
+            "An"
+        }
+
+
+        if words[0] in stopwords:
+
+            return None
+
+
+        return (
+            words[0]
+            +
+            " "
+            +
+            words[1]
+        )

@@ -1,9 +1,11 @@
+from collections.abc import Callable
+
 from app.compiler.models import (
     CompiledKnowledge,
     KnowledgeUnit,
     MetadataDictionary
 )
-
+from app.compiler.coreference_resolver import CoreferenceResolver
 from app.compiler.relation_builder import RelationBuilder
 from app.compiler.concept_builder import ConceptBuilder
 from app.compiler.concept_relation_builder import ConceptRelationBuilder
@@ -11,13 +13,11 @@ from app.compiler.concept_extractor import ConceptExtractor
 from app.compiler.concept_graph_optimizer import ConceptGraphOptimizer
 from app.hkr.manager import HKRManager
 from app.hkr.dictionary import KnowledgeDictionary
-
+from app.compiler.coreference_resolver import CoreferenceResolver
 
 class KnowledgeCompiler:
 
     def __init__(self):
-
-        self.hkr = HKRManager()
 
         self.dictionary = KnowledgeDictionary()
 
@@ -31,18 +31,34 @@ class KnowledgeCompiler:
 
         self.graph_optimizer = ConceptGraphOptimizer()
 
+        self.coreference_resolver = CoreferenceResolver()
+
     def compile(
 
         self,
 
         document_name: str,
 
-        chunks: list[str]
+        chunks: list[str],
+
+        locations: list[tuple[list[dict], dict]] | None = None,
+
+        first_unit: int = 1,
+
+        tree: HKRManager | None = None,
+
+        document_metadata: dict | None = None,
+
+        on_chunk: Callable[[int], None] | None = None
 
     ):
 
-        document = self.hkr.create_document(
-            document_name
+        if tree is None:
+            tree = HKRManager()
+
+        document = tree.create_document(
+            document_name,
+            document_metadata
         )
 
         units = []
@@ -50,48 +66,45 @@ class KnowledgeCompiler:
         # reset concept index
         self.concept_builder = ConceptBuilder()
 
+        group_nodes = {}
+
         for i, chunk in enumerate(chunks):
 
-            page = self.hkr.add_child(
+            if on_chunk:
+                on_chunk(i)
 
-                parent_id=document.root_node,
+            # A chunk stores only what its groups do not already say. Those
+            # are a chapter, a page or a sheet, from large to small. Files
+            # without groups put chunks directly under the document.
+            groups, place = locations[i] if locations else ([], {})
+            parent_id = document.root_node
 
-                level="page",
+            for group in groups:
 
-                metadata={
+                key = (parent_id, *group.items())
 
-                    "page": i + 1
+                if key not in group_nodes:
 
-                }
+                    group_nodes[key] = tree.add_child(
+                        parent_id=parent_id,
+                        level=next(iter(group)),
+                        metadata=group
+                    )
 
-            )
+                parent_id = group_nodes[key].id
 
-            chunk_node = self.hkr.add_child(
-
-                parent_id=page.id,
-
+            chunk_node = tree.add_child(
+                parent_id=parent_id,
                 level="chunk",
-
-                metadata={
-
-                    "page": i + 1,
-
-                    "text": chunk
-
-                }
-
+                metadata={"chunk": i, **place}
             )
 
             encoded_metadata = self.dictionary.encode_metadata(
-
                 {
-
                     "document": document_name,
-
-                    "page": i + 1
-
+                    **{key: value for group in groups for key, value in group.items()},
+                    **place
                 }
-
             )
 
             concepts = self.extractor.extract(
@@ -102,13 +115,13 @@ class KnowledgeCompiler:
 
             unit = KnowledgeUnit(
 
-                id=f"KU{i+1}",
+                id=f"KU{first_unit + i}",
 
                 text=chunk,
 
                 hkr_node_id=chunk_node.id,
 
-                parent_id=page.id,
+                parent_id=parent_id,
 
                 level="chunk",
 
@@ -166,7 +179,7 @@ class KnowledgeCompiler:
 
             document=document,
 
-            hierarchy=self.hkr.nodes,
+            hierarchy=tree.nodes,
 
             dictionary=MetadataDictionary(
 
@@ -185,3 +198,6 @@ class KnowledgeCompiler:
             concept_relations=concept_relations
 
         )
+
+
+

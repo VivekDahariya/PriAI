@@ -1,136 +1,80 @@
+"""
+Saves the metadata tree of one AI in database/hkr/<ai_id>.json.
+
+A node is stored as [parent, level, metadata]. Nodes are numbered by their
+position, starting at 1, and level names are stored once and referred to by
+number. A parent of 0 means the node has no parent.
+"""
+
 import json
+import os
 from pathlib import Path
 
+from .models import MetadataNode
+
+
+def node_id(number: int) -> str:
+    return f"#{number}"
 
 
 class HKRStorage:
 
+    def __init__(self, ai_id: str, root: str | Path = "database/hkr"):
+        self.path = Path(root) / f"{ai_id}.json"
 
-    def __init__(self):
+    def save(self, nodes: dict[str, MetadataNode]) -> None:
+        numbers = {key: i for i, key in enumerate(nodes, start=1)}
+        levels = list(dict.fromkeys(node.level for node in nodes.values()))
 
-        self.path = Path(
-            "database/hkr"
-        )
-
-        self.path.mkdir(
-            parents=True,
-            exist_ok=True
-        )
-
-
-        self.nodes_file = (
-            self.path /
-            "nodes.json"
-        )
-
-
-        self.documents_file = (
-            self.path /
-            "documents.json"
-        )
-
-
-
-    def save_nodes(self,nodes):
-
-        data={}
-
-        for key,node in nodes.items():
-
-            data[key]=node.to_dict()
-
-
-        with open(
-            self.nodes_file,
-            "w",
-            encoding="utf-8"
-        ) as f:
-
-            json.dump(
-                data,
-                f,
-                indent=4
-            )
-
-
-
-    def load_nodes(self):
-
-        if not self.nodes_file.exists():
-
-            return {}
-
-
-        from .models import MetadataNode
-
-
-        with open(
-            self.nodes_file,
-            encoding="utf-8"
-        ) as f:
-
-            data=json.load(f)
-
-
-
-        return {
-
-            key:
-            MetadataNode.from_dict(value)
-
-            for key,value in data.items()
-
+        data = {
+            "levels": levels,
+            "nodes": [
+                [
+                    numbers.get(node.parent_id, 0),
+                    levels.index(node.level),
+                    node.metadata
+                ]
+                for node in nodes.values()
+            ]
         }
 
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
 
+        try:
+            with open(temporary, "w", encoding="utf-8") as file:
+                json.dump(data, file, ensure_ascii=False, separators=(",", ":"))
+                file.flush()
+                os.fsync(file.fileno())
 
-    def save_documents(self,documents):
+            os.replace(temporary, self.path)
 
-        data={}
+        finally:
+            temporary.unlink(missing_ok=True)
 
-        for key,doc in documents.items():
-
-            data[key]=doc.to_dict()
-
-
-        with open(
-            self.documents_file,
-            "w",
-            encoding="utf-8"
-        ) as f:
-
-            json.dump(
-                data,
-                f,
-                indent=4
-            )
-
-
-
-    def load_documents(self):
-
-        if not self.documents_file.exists():
-
+    def load(self) -> dict[str, MetadataNode]:
+        if not self.path.exists():
             return {}
 
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
 
-        from .models import KnowledgeDocument
+            return {
+                node_id(number): MetadataNode(
+                    id=node_id(number),
+                    level=data["levels"][level],
+                    metadata=metadata,
+                    parent_id=node_id(parent) if parent else None
+                )
+                for number, (parent, level, metadata) in enumerate(
+                    data["nodes"], start=1
+                )
+            }
 
+        except (ValueError, KeyError, IndexError, TypeError) as error:
+            raise ValueError(
+                f"Metadata file is damaged: {self.path}"
+            ) from error
 
-        with open(
-            self.documents_file,
-            encoding="utf-8"
-        ) as f:
-
-            data=json.load(f)
-
-
-
-        return {
-
-            key:
-            KnowledgeDocument.from_dict(value)
-
-            for key,value in data.items()
-
-        }
+    def delete(self) -> None:
+        self.path.unlink(missing_ok=True)

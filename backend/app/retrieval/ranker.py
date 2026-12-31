@@ -1,87 +1,33 @@
 class HybridRanker:
+    """
+    Ranks chunks by how similar they are to the question, with a small bonus
+    for chunks that the concept graph links to it.
+    """
 
+    # Large enough to decide between close matches, too small to lift an
+    # unrelated chunk above a good one.
+    CONCEPT_BONUS = 0.06
 
-    def __init__(self):
-
-        self.vector_weight = 0.60
-
-        self.graph_weight = 0.30
-
-        self.confidence_weight = 0.10
-
-
-
-    def calculate_score(
-        self,
-        item
-    ):
-
-
-        vector_score = item.get(
-            "vector_score",
-            0
+    def calculate_score(self, item: dict) -> float:
+        return min(
+            1.0,
+            (item.get("vector_score") or 0)
+            + self.CONCEPT_BONUS * (item.get("concept_score") or 0)
         )
 
-
-        graph_score = item.get(
-            "graph_score",
-            0
-        )
-
-
-        confidence = item.get(
-            "graph_confidence",
-            1.0
-        )
-
-
-
-        final_score = (
-
-            self.vector_weight *
-            vector_score
-
-            +
-
-            self.graph_weight *
-            graph_score
-
-            +
-
-            self.confidence_weight *
-            confidence
-
-        )
-
-
-        return final_score
-
-
-
-    def rank(
-        self,
-        results
-    ):
-
-
+    def rank(self, results: list[dict]) -> list[dict]:
         for item in results:
+            item["retrieval_score"] = self.calculate_score(item)
 
-            item["retrieval_score"] = (
-                self.calculate_score(item)
-            )
-
-
+        # Equal scores are ordered by position in the documents, so the same
+        # question always gives the same order.
         results.sort(
-
-            key=lambda x:
-            x.get(
-                "retrieval_score",
-                0
-            ),
-
-            reverse=True
-
+            key=lambda item: (
+                -item["retrieval_score"],
+                item.get("source") or "",
+                item.get("chunk") or 0,
+                item.get("text") or ""
+            )
         )
-
 
         return results

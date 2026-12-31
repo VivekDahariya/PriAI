@@ -710,7 +710,20 @@ class ConceptRetriever:
         seen_chunks = set()
 
 
-        for concept_id in expanded_concepts:
+        # Best matches first, so a chunk keeps its strongest concept and the
+        # order never changes between runs.
+        ordered_concepts = sorted(
+            expanded_concepts,
+            key=lambda concept_id: (
+                -max(
+                    matched_scores.get(concept_id, 0),
+                    relation_scores.get(concept_id, 0)
+                ),
+                concept_id
+            )
+        )
+
+        for concept_id in ordered_concepts:
 
             concept = concept_id_map.get(
                 concept_id

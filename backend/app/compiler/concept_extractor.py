@@ -1,181 +1,80 @@
 import re
-
+import spacy
+from app.compiler.concept_scorer import ConceptScorer
 
 class ConceptExtractor:
 
     """
-    Lightweight rule-based technical concept extractor.
+    Domain-independent semantic concept extractor.
 
-    Goals:
-    - Extract meaningful technical concepts.
-    - Prefer canonical noun phrases over arbitrary fragments.
-    - Avoid generic words such as "optimization", "update", "value".
-    - Avoid nested/overlapping concepts when a more specific concept exists.
-    - Preserve concepts needed by ConceptRelationBuilder.
-    - Remain deterministic and dependency-free.
+    Concepts are discovered from linguistic evidence:
+
+    - noun phrases
+    - dependency structure
+    - compound nouns
+
+    NOT from:
+    - capitalization
+    - domain dictionaries
+    - hardcoded technical keywords
+
     """
 
-    STOPWORDS = {
-        "the",
-        "a",
-        "an",
-        "is",
-        "are",
-        "was",
-        "were",
-        "be",
-        "been",
-        "being",
-        "this",
-        "that",
-        "these",
-        "those",
-        "it",
-        "they",
-        "them",
-        "their",
-        "its",
-        "of",
-        "to",
-        "for",
-        "and",
-        "or",
-        "in",
-        "on",
-        "by",
-        "with",
-        "using",
-        "used",
-        "from",
-        "as",
-        "at",
-        "into",
-        "than",
-        "then",
-        "can",
-        "could",
-        "will",
-        "would",
-        "should",
-        "make",
-        "makes",
-        "made",
-        "works",
-        "working",
-        "commonly",
-        "very",
-        "large",
-        "small",
-        "each",
-        "more",
-        "less",
-        "very",
-        "then",
-    }
+    def __init__(self):
 
-    # Words that are usually not useful as standalone concepts.
-    GENERIC_WORDS = {
-        "algorithm",
-        "method",
-        "methods",
-        "process",
-        "system",
-        "thing",
-        "way",
-        "direction",
-        "size",
-        "part",
-        "type",
-        "example",
-        "result",
-        "value",
-        "values",
-        "function",
-        "model",
-        "models",
-        "parameter",
-        "parameters",
-        "optimization",
-        "training",
-        "update",
-        "updates",
-        "gradient",
-        "gradients",
-        "optimizer",
-        "overshoot",
-        "network",
-        "networks",
-    }
+        self.nlp = spacy.load(
+            "en_core_web_sm",
+            # Not used for concepts, and slow.
+            exclude=["ner", "lemmatizer"]
+        )
 
-    # Generic words which are acceptable ONLY when they are part
-    # of a stronger technical phrase.
-    ALLOWED_GENERIC_TERMS = {
-        "algorithm",
-        "function",
-        "rate",
-        "parameters",
-        "process",
-        "methods",
-        "optimization",
-        "network",
-        "networks",
-        "model",
-        "models",
-    }
+        # Short phrases repeat a lot within a document.
+        self._parsed = {}
 
-    # Common technical phrase patterns.
-    #
-    # These are intentionally domain-oriented rather than trying
-    # to parse every noun phrase in English.
-    TECHNICAL_PATTERNS = [
+        self.scorer = ConceptScorer()
 
-        r"\bGradient\s+Descent\b",
+    # =====================================================
+    # PARSING
+    # =====================================================
 
-        r"\bNeural\s+Networks?\b",
+    MAX_PARSED = 20000
 
-        r"\bMachine\s+Learning\b",
 
-        r"\bDeep\s+Learning\b",
+    def parse(
+        self,
+        phrases: list[str]
+    ):
+        """
+        Parse short phrases, each different one only once.
+        """
 
-        r"\bLoss\s+Function\b",
+        if len(self._parsed) > self.MAX_PARSED:
+            self._parsed.clear()
 
-        r"\bLearning\s+Rate\b",
+        new = [
+            phrase
+            for phrase in dict.fromkeys(phrases)
+            if phrase not in self._parsed
+        ]
 
-        r"\bModel\s+Parameters?\b",
+        self._parsed.update(
+            zip(new, self.nlp.pipe(new))
+        )
 
-        r"\bBackpropagation\b",
+        return [
+            self._parsed[phrase]
+            for phrase in phrases
+        ]
 
-        r"\bOptimization\s+Algorithm\b",
 
-        r"\bGradient[- ]based\s+Optimization\b",
-
-        r"\bOptimization\s+Process\b",
-
-        r"\bOptimization\s+Methods?\b",
-
-        r"\bGradient[- ]based\s+Optimization\s+Methods?\b",
-
-    ]
-
-    # Additional noun-like technical phrases.
-    #
-    # These are deliberately restrictive.
-    NOUN_PATTERNS = [
-
-        (
-            r"\b(?:loss|learning|model|gradient|optimization|"
-            r"training|neural|machine)"
-            r"\s+"
-            r"(?:function|rate|parameters?|process|methods?|"
-            r"algorithm|networks?|learning)\b"
-        ),
-
-    ]
+    # =====================================================
+    # NORMALIZATION
+    # =====================================================
 
     def normalize(
         self,
         text: str
-    ) -> str:
+    ):
 
         text = re.sub(
             r"\s+",
@@ -183,403 +82,335 @@ class ConceptExtractor:
             text
         )
 
-        return text.strip(
+        text = text.strip(
             " .,;:()[]{}"
         )
 
+        return text
+
+
+
     # =====================================================
-    # BASIC VALIDATION
+    # REMOVE DETERMINERS / PRONOUNS
+    # =====================================================
+
+    def clean_phrase(
+        self,
+        phrase
+    ):
+
+
+        doc = self.parse([phrase])[0]
+
+
+        tokens = []
+
+
+        for token in doc:
+
+
+            if token.pos_ in {
+                "DET",
+                "PRON"
+            }:
+
+                continue
+
+
+            tokens.append(
+                token.text
+            )
+
+        phrase = phrase.replace(
+            " 's",
+            "'s"
+        )
+
+        return self.normalize(
+            " ".join(tokens)
+        )
+
+
+
+    # =====================================================
+    # VALIDATE CONCEPT
     # =====================================================
 
     def is_valid_concept(
         self,
-        phrase: str
-    ) -> bool:
+        phrase
+    ):
+
 
         phrase = self.normalize(
             phrase
         )
+
 
         if not phrase:
             return False
 
-        words = phrase.split()
 
-        if not words:
-            return False
 
-        lowered = [
-            word.lower()
-            for word in words
-        ]
+        doc = self.parse([phrase])[0]
 
-        # -------------------------------------------------
-        # Single-word concepts
-        # -------------------------------------------------
 
-        if len(words) == 1:
-
-            word = lowered[0]
-
-            # Generic standalone words are rejected.
-            if word in self.GENERIC_WORDS:
-                return False
-
-            if word in self.STOPWORDS:
-                return False
-
-            # Lowercase ordinary words are generally rejected.
-            #
-            # This prevents:
-            #
-            # optimization
-            # gradients
-            # update
-            # overshoot
-            # optimizer
-            #
-            # from becoming concepts.
-            if word == words[0]:
-                return False
-
-            # Technical-looking tokens are allowed.
-            if (
-                "-" in word
-                or any(
-                    char.isdigit()
-                    for char in word
-                )
-                or any(
-                    symbol in word
-                    for symbol in (
-                        "#",
-                        "+",
-                        "."
-                    )
-                )
-            ):
-                return True
-
-            # Proper/capitalized technical term.
-            if words[0][0].isupper():
-                return True
-
-            return False
-
-        # -------------------------------------------------
-        # Length control
-        # -------------------------------------------------
-
-        if len(words) > 5:
-            return False
-
-        # -------------------------------------------------
-        # Grammar-start rejection
-        # -------------------------------------------------
-
-        if lowered[0] in self.STOPWORDS:
-            return False
-
-        # -------------------------------------------------
-        # Too many stopwords
-        # -------------------------------------------------
-
-        stopword_count = sum(
-            word in self.STOPWORDS
-            for word in lowered
-        )
-
-        if stopword_count >= len(words) / 2:
-            return False
-
-        # -------------------------------------------------
-        # Reject phrases that look like sentence fragments.
-        # -------------------------------------------------
+        # -----------------------------------------
+        # Reject verb phrases
+        #
+        # Photosynthesis converts
+        # Increasing mass
+        #
+        # -----------------------------------------
 
         if any(
-            word in {
-                "used",
-                "works",
-                "calculating",
-                "controls",
-                "cause",
-                "make",
-                "makes",
-                "training",
-                "then",
+            token.pos_ in {
+                "VERB",
+                "AUX"
             }
-            for word in lowered
+
+            for token in doc
         ):
+
             return False
+
+
+
+        # -----------------------------------------
+        # Reject pure pronoun/determiner phrases
+        # -----------------------------------------
+
+        if all(
+            token.pos_
+            in {
+                "DET",
+                "PRON"
+            }
+
+            for token in doc
+        ):
+
+            return False
+
+
+
+        # -----------------------------------------
+        # Length control
+        # -----------------------------------------
+
+        if len(doc) > 6:
+
+            return False
+
+
 
         return True
 
+
+
     # =====================================================
-    # CANONICALIZE
+    # EXTRACT NOUN CHUNKS
     # =====================================================
 
-    def canonicalize(
+    def extract_noun_chunks(
         self,
-        phrase: str
-    ) -> str:
+        doc
+    ):
 
-        phrase = self.normalize(
-            phrase
-        )
 
-        replacements = {
-            "neural network": "Neural network",
-            "neural networks": "Neural networks",
+        concepts = []
 
-            "machine learning": "machine learning",
 
-            "gradient descent": "Gradient Descent",
+        phrases = [
+            chunk.text
+            for chunk in doc.noun_chunks
+        ]
 
-            "loss function": "loss function",
+        # Parsing them together is much faster than one by one.
+        self.parse(phrases)
 
-            "learning rate": "learning rate",
+        cleaned_phrases = [
+            self.clean_phrase(phrase)
+            for phrase in phrases
+        ]
 
-            "model parameter": "model parameter",
-            "model parameters": "model parameters",
+        for cleaned, parsed in zip(
+            cleaned_phrases,
+            self.parse(cleaned_phrases)
+        ):
 
-            "backpropagation": "Backpropagation",
+            if self.scorer.score(parsed) >= 3:
 
-            "optimization algorithm":
-                "optimization algorithm",
+                concepts.append(cleaned)
 
-            "optimization process":
-                "optimization process",
 
-            "optimization method":
-                "optimization method",
+        return concepts
 
-            "optimization methods":
-                "optimization methods",
 
-            "gradient-based optimization":
-                "gradient-based optimization",
-
-            "gradient based optimization":
-                "gradient-based optimization",
-        }
-
-        return replacements.get(
-            phrase.lower(),
-            phrase
-        )
 
     # =====================================================
-    # EXTRACT
+    # EXTRACT COMPOUND NOUNS
+    # =====================================================
+
+    def extract_compounds(
+        self,
+        doc
+    ):
+
+
+        phrases = [
+            self.normalize(
+                token.text + " " + token.head.text
+            )
+            for token in doc
+            if token.dep_ == "compound"
+        ]
+
+        self.parse(phrases)
+
+        return [
+            phrase
+            for phrase in phrases
+            if self.is_valid_concept(phrase)
+        ]
+
+
+
+    # =====================================================
+    # DEDUPLICATE
+    # =====================================================
+
+    def deduplicate(
+        self,
+        concepts
+    ):
+
+
+        result=[]
+
+        seen=set()
+
+
+        for concept in concepts:
+
+
+            key = concept.lower()
+
+
+            if key in seen:
+                continue
+
+
+            seen.add(key)
+
+            result.append(
+                concept
+            )
+
+
+        return result
+
+
+
+    # =====================================================
+    # REMOVE NESTED CONCEPTS
+    # =====================================================
+
+    def remove_nested(
+        self,
+        concepts
+    ):
+
+
+        result=[]
+
+
+        for concept in concepts:
+
+
+            redundant=False
+
+
+            for other in concepts:
+
+
+                if concept == other:
+                    continue
+
+
+                if (
+                    concept.lower()
+                    in
+                    other.lower()
+                ):
+
+                    if len(other) > len(concept):
+
+                        redundant=True
+                        break
+
+
+
+            if not redundant:
+
+                result.append(
+                    concept
+                )
+
+
+        return result
+
+
+
+    # =====================================================
+    # MAIN EXTRACTION
     # =====================================================
 
     def extract(
         self,
         text: str
-    ) -> list[str]:
+    ):
 
-        candidates = []
 
-        # =================================================
-        # 1. Strong technical phrases
-        # =================================================
-
-        for pattern in self.TECHNICAL_PATTERNS:
-
-            matches = re.findall(
-                pattern,
-                text,
-                flags=re.IGNORECASE
-            )
-
-            for match in matches:
-
-                concept = self.canonicalize(
-                    match
-                )
-
-                if self.is_valid_concept(
-                    concept
-                ):
-
-                    candidates.append(
-                        concept
-                    )
-
-        # =================================================
-        # 2. Restrictive noun phrases
-        # =================================================
-
-        for pattern in self.NOUN_PATTERNS:
-
-            matches = re.findall(
-                pattern,
-                text,
-                flags=re.IGNORECASE
-            )
-
-            for match in matches:
-
-                concept = self.canonicalize(
-                    match
-                )
-
-                if self.is_valid_concept(
-                    concept
-                ):
-
-                    candidates.append(
-                        concept
-                    )
-
-        # =================================================
-        # 3. Capitalized technical terms
-        # =================================================
-
-        capitalized = re.findall(
-
-            r"\b"
-            r"[A-Z][A-Za-z0-9+#.-]{2,}"
-            r"(?:\s+[A-Z][A-Za-z0-9+#.-]{2,})*"
-            r"\b",
-
+        doc = self.nlp(
             text
         )
 
-        for match in capitalized:
 
-            concept = self.canonicalize(
-                match
+        candidates=[]
+
+
+
+        # noun phrases
+
+        candidates.extend(
+            self.extract_noun_chunks(
+                doc
             )
-
-            if self.is_valid_concept(
-                concept
-            ):
-
-                candidates.append(
-                    concept
-                )
-
-        # =================================================
-        # 4. Deduplicate
-        # =================================================
-
-        concepts = []
-
-        seen = set()
-
-        for concept in candidates:
-
-            normalized = self.normalize(
-                concept
-            )
-
-            key = normalized.lower()
-
-            if key in seen:
-                continue
-
-            seen.add(key)
-
-            concepts.append(
-                normalized
-            )
-
-        # =================================================
-        # 5. Remove nested concepts
-        #
-        # Example:
-        #
-        # gradient-based optimization
-        # gradient-based optimization methods
-        #
-        # Keep the stronger canonical concept rather than
-        # creating two nearly identical nodes.
-        # =================================================
-
-        concepts = self.remove_redundant_concepts(
-            concepts
         )
 
-        return concepts
 
-    # =====================================================
-    # REMOVE REDUNDANT / NESTED CONCEPTS
-    # =====================================================
 
-    def remove_redundant_concepts(
-        self,
-        concepts: list[str]
-    ) -> list[str]:
+        # compound concepts
 
-        normalized = {
-            concept: concept.lower()
-            for concept in concepts
-        }
+        candidates.extend(
+            self.extract_compounds(
+                doc
+            )
+        )
 
-        result = []
 
-        for concept in concepts:
 
-            concept_lower = normalized[
-                concept
-            ]
+        candidates = self.deduplicate(
+            candidates
+        )
 
-            redundant = False
 
-            for other in concepts:
+        candidates = self.remove_nested(
+            candidates
+        )
 
-                if concept == other:
-                    continue
 
-                other_lower = normalized[
-                    other
-                ]
+        return candidates
+ 
 
-                # If another concept contains this concept
-                # as a complete phrase, do not automatically
-                # remove it. We only remove cases where the
-                # larger phrase is clearly a grammatical
-                # extension of the same concept.
-                #
-                # Example:
-                #
-                # gradient-based optimization
-                # gradient-based optimization methods
-                #
-                # The latter is redundant.
-
-                if not re.search(
-                    r"(?<!\w)"
-                    + re.escape(concept_lower)
-                    + r"(?!\w)",
-                    other_lower
-                ):
-                    continue
-
-                extra = other_lower.replace(
-                    concept_lower,
-                    ""
-                ).strip()
-
-                if extra in {
-                    "methods",
-                    "method",
-                    "algorithm",
-                    "process",
-                    "models",
-                    "model",
-                    "networks",
-                    "network",
-                    "parameters",
-                    "parameter",
-                }:
-
-                    redundant = True
-                    break
-
-            if not redundant:
-                result.append(
-                    concept
-                )
-
-        return result

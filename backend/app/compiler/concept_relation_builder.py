@@ -4,13 +4,90 @@ from app.compiler.concept_models import (
     ConceptNode,
     ConceptRelation
 )
-
+from app.compiler.coreference_resolver import CoreferenceResolver
 from app.compiler.models import KnowledgeUnit
+
+
+class ConceptIndex:
+    """
+    Finds which concepts a text mentions, without checking every concept.
+
+    A concept can only be in a text that contains all of its words, so only
+    concepts whose longest word is in the text are compared.
+    """
+
+    WORD = re.compile(r"\w+")
+
+    def __init__(self, concepts, normalize, specificity):
+        self.concepts = concepts
+        self.specificity = specificity
+
+        # Most specific first, which is also the order of the results.
+        self.ordered = sorted(concepts, key=specificity, reverse=True)
+        self.by_word = {}
+        self.without_words = []
+        self.by_name = {}
+
+        for position, concept in enumerate(self.ordered):
+            for name in [concept.name, *concept.aliases]:
+                normalized = normalize(name)
+
+                if not normalized:
+                    continue
+
+                words = self.WORD.findall(normalized)
+                entry = (
+                    position,
+                    re.compile(
+                        r"(?<!\w)" + re.escape(normalized) + r"(?!\w)"
+                    )
+                )
+
+                if words:
+                    self.by_word.setdefault(
+                        max(words, key=len), []
+                    ).append(entry)
+                else:
+                    self.without_words.append(entry)
+
+        for concept in concepts:
+            for name in [concept.name, *concept.aliases]:
+                self.by_name.setdefault(normalize(name), []).append(concept)
+
+    def find_in(self, normalized_text: str) -> list[ConceptNode]:
+        candidates = list(self.without_words)
+
+        for word in set(self.WORD.findall(normalized_text)):
+            candidates.extend(self.by_word.get(word, ()))
+
+        found = {
+            position
+            for position, pattern in candidates
+            if pattern.search(normalized_text)
+        }
+
+        return [self.ordered[position] for position in sorted(found)]
+
+    def find_exact(self, normalized_text: str) -> ConceptNode | None:
+        if not normalized_text:
+            return None
+
+        return max(
+            self.by_name.get(normalized_text, ()),
+            key=self.specificity,
+            default=None
+        )
 
 
 class ConceptRelationBuilder:
 
     def __init__(self):
+
+        self.coreference_resolver = CoreferenceResolver()
+
+        self._index = None
+
+        self._strong_pairs = set()
 
         # =================================================
         # EXPLICIT SEMANTIC RELATION RULES
@@ -100,6 +177,16 @@ class ConceptRelationBuilder:
 
             (
                 re.compile(
+                    r"(.+?)\s+controls\s+the\s+(.+?)\s+of\s+(.+)",
+                    re.IGNORECASE
+                ),
+                "controls",
+                0.90,
+                0.85
+            ),
+
+            (
+                re.compile(
                     r"(.+?)\s+can\s+cause\s+(.+)",
                     re.IGNORECASE
                 ),
@@ -130,17 +217,17 @@ class ConceptRelationBuilder:
 
             (
                 re.compile(
-                    r"(.+?)\s+calculates\s+(.+)",
-                    re.IGNORECASE
-                ),
-                "calculates",
-                0.95,
-                0.90
+                   r"(.+?)\s+calculates\s+the\s+gradient\s+of\s+(.+)",
+                   re.IGNORECASE
+                 ),
+                 "calculates_gradient_of",
+                 0.95,
+                 0.90
             ),
 
             (
                 re.compile(
-                    r"(.+?)\s+calculate\s+(.+)",
+                    r"(.+?)\s+calculates\s+(?!the\s+gradient\s+of\s+)(.+)",
                     re.IGNORECASE
                 ),
                 "calculates",
@@ -156,6 +243,26 @@ class ConceptRelationBuilder:
                 "calculates",
                 0.95,
                 0.90
+            ),
+
+            (
+                re.compile(
+                    r"(.+?)\s+works\s+by\s+calculating\s+the\s+gradient\s+of\s+(.+?)\s+with\s+respect\s+to\s+(.+)",
+                    re.IGNORECASE
+                ),
+                "calculates",
+                0.90,
+                0.85
+            ),
+
+            (
+                re.compile(
+                    r"(.+?)\s+works\s+by\s+calculating\s+(.+)",
+                    re.IGNORECASE
+                ),
+                "calculates",
+                0.90,
+                0.85
             ),
 
             (
@@ -230,6 +337,16 @@ class ConceptRelationBuilder:
         ]
 
 
+        # First fixed word of each rule, e.g. "requires".
+        self.rule_words = {
+            rule[0]: re.match(
+                r"\(\.\+\?\)\\s\+([a-z]+)",
+                rule[0].pattern
+            ).group(1)
+            for rule in self.rules
+        }
+
+
         # =================================================
         # RELATION PRIORITY
         #
@@ -255,6 +372,8 @@ class ConceptRelationBuilder:
             "causes": 80,
 
             "calculates": 80,
+
+            "calculates_gradient_of": 85,
 
             "updates": 70,
 
@@ -383,73 +502,9 @@ class ConceptRelationBuilder:
         concepts: list[ConceptNode]
     ):
 
-        normalized = self.normalize(
-            text
+        return self._index_for(concepts).find_in(
+            self.normalize(text)
         )
-
-        matches = []
-
-
-        ordered = sorted(
-
-            concepts,
-
-            key=self.concept_specificity,
-
-            reverse=True
-
-        )
-
-
-        for concept in ordered:
-
-            names = (
-                [concept.name]
-                +
-                concept.aliases
-            )
-
-
-            for name in names:
-
-                normalized_name = (
-                    self.normalize(name)
-                )
-
-
-                if not normalized_name:
-                    continue
-
-
-                pattern = (
-
-                    r"(?<!\w)"
-
-                    +
-                    re.escape(
-                        normalized_name
-                    )
-
-                    +
-                    r"(?!\w)"
-
-                )
-
-
-                if re.search(
-                    pattern,
-                    normalized
-                ):
-
-                    matches.append(
-                        concept
-                    )
-
-                    break
-
-
-        return matches
-
 
 
     # =====================================================
@@ -462,52 +517,25 @@ class ConceptRelationBuilder:
         concepts: list[ConceptNode]
     ):
 
-        normalized = self.normalize(
-            text
+        return self._index_for(concepts).find_exact(
+            self.normalize(text)
         )
 
 
-        if not normalized:
-            return None
+    def _index_for(
+        self,
+        concepts: list[ConceptNode]
+    ):
 
+        # build() asks about the same concepts for every sentence.
+        if self._index is not None and self._index.concepts is concepts:
+            return self._index
 
-        candidates = []
-
-
-        for concept in concepts:
-
-            names = (
-                [concept.name]
-                +
-                concept.aliases
-            )
-
-
-            for name in names:
-
-                if (
-                    self.normalize(name)
-                    ==
-                    normalized
-                ):
-
-                    candidates.append(
-                        concept
-                    )
-
-
-        if not candidates:
-            return None
-
-
-        return max(
-
-            candidates,
-
-            key=self.concept_specificity
-
+        return ConceptIndex(
+            concepts,
+            self.normalize,
+            self.concept_specificity
         )
-
 
 
     # =====================================================
@@ -771,6 +799,53 @@ class ConceptRelationBuilder:
 
         )
 
+    def extract_gradient_relation_arguments(
+        self,
+        sentence: str,
+        concepts: list[ConceptNode]
+    ):
+
+        match = re.search(
+            r"(.+?)\s+works\s+by\s+calculating\s+the\s+gradient\s+of\s+(.+?)\s+with\s+respect\s+to",
+            sentence,
+            re.IGNORECASE
+        )
+
+        if not match:
+            return []
+
+        source_text = match.group(1).strip()
+
+        target_text = match.group(2).strip()
+
+
+        source = self.find_best_concept(
+            source_text,
+            concepts
+        )
+
+        target = self.find_best_concept(
+            target_text,
+            concepts
+        )
+
+
+        if not source or not target:
+            return []
+
+
+        if source.id == target.id:
+            return []
+
+
+        return [
+            (
+                source,
+                target
+            )
+        ]
+
+
     # =====================================================
     # RELATION ARGUMENT EXTRACTION
     # =====================================================
@@ -803,23 +878,58 @@ class ConceptRelationBuilder:
         if not left_concepts or not right_concepts:
             return []
 
-
-        left_concepts = sorted(
+        source = max(
             left_concepts,
-            key=self.concept_specificity,
-            reverse=True
+            key=self.concept_specificity
         )
 
 
-        right_concepts = sorted(
+       # -----------------------------------------
+       # Special handling:
+       #
+       # "gradient of the loss function
+       #  with respect to model parameters"
+       #
+       # Prefer the concept immediately after "of"
+       # -----------------------------------------
+
+        if relation_name == "calculates_gradient_of":
+
+            match = re.search(
+                r"\bof\s+(?:the\s+)?(.+?)(?:\s+with\s+respect\s+to|$)",
+                sentence,
+                re.IGNORECASE
+            )
+
+
+            if match:
+
+                target_text = (
+                    match.group(1)
+                    .strip()
+                )
+ 
+
+                target = self.find_best_concept(
+                    target_text,
+                    concepts
+                )
+
+
+                if target:
+
+                    return [
+                        (
+                            source,
+                            target
+                        )
+                    ]
+
+
+        target = max(
             right_concepts,
-            key=self.concept_specificity,
-            reverse=True
+            key=self.concept_specificity
         )
-
-
-        source = left_concepts[0]
-        target = right_concepts[0]
 
 
         if source.id == target.id:
@@ -832,6 +942,8 @@ class ConceptRelationBuilder:
                 target
             )
         ]
+
+
 
 
 
@@ -866,6 +978,11 @@ class ConceptRelationBuilder:
             return
 
 
+        if relation_name != "related_to":
+            self._strong_pairs.add(
+                frozenset((source.id, target.id))
+            )
+
         relation_keys.add(
             key
         )
@@ -897,76 +1014,12 @@ class ConceptRelationBuilder:
 
     def has_stronger_relation(
         self,
-        relation_keys,
         source_id,
         target_id
     ):
 
-
-        for (
-            existing_source,
-            existing_target,
-            existing_relation
-
-        ) in relation_keys:
-
-
-            if existing_relation == "related_to":
-                continue
-
-
-
-            same_direction = (
-
-                existing_source == source_id
-
-                and
-
-                existing_target == target_id
-
-            )
-
-
-
-            reverse_direction = (
-
-                existing_source == target_id
-
-                and
-
-                existing_target == source_id
-
-            )
-
-
-
-            if (
-                same_direction
-                or
-                reverse_direction
-            ):
-
-
-                if (
-
-                    self.RELATION_PRIORITY[
-                        existing_relation
-                    ]
-
-                    >
-
-                    self.RELATION_PRIORITY[
-                        "related_to"
-                    ]
-
-                ):
-
-                    return True
-
-
-
-        return False
-
+        # Every relation except "related_to" is stronger than it.
+        return frozenset((source_id, target_id)) in self._strong_pairs
 
 
     # =====================================================
@@ -979,6 +1032,14 @@ class ConceptRelationBuilder:
         chunks: list[KnowledgeUnit]
     ):
 
+
+        self._strong_pairs = set()
+
+        self._index = ConceptIndex(
+            concepts,
+            self.normalize,
+            self.concept_specificity
+        )
 
         relations = []
 
@@ -1005,7 +1066,11 @@ class ConceptRelationBuilder:
                 )
             )
 
-
+            sentences = (
+                self.coreference_resolver.resolve(
+                    sentences
+                )
+            )
 
             for sentence in sentences:
 
@@ -1088,11 +1153,44 @@ class ConceptRelationBuilder:
 
                     )
 
+                # -----------------------------------------
+                # GRADIENT RELATION
+                # -----------------------------------------
+
+                gradient_pairs = (
+                    self.extract_gradient_relation_arguments(
+                        sentence,
+                        concepts
+                    )
+                )
+
+
+                for source, target in gradient_pairs:
+
+                    self.add_relation(
+
+                        relations,
+
+                        relation_keys,
+
+                        source,
+
+                        target,
+
+                        "calculates_gradient_of",
+
+                        0.95,
+
+                        0.90
+
+                    )
 
 
                 # -----------------------------------------
                 # 3. NORMAL SEMANTIC RULES
                 # -----------------------------------------
+
+                lowered = sentence.casefold()
 
                 for (
                     pattern,
@@ -1101,6 +1199,12 @@ class ConceptRelationBuilder:
                     confidence
 
                 ) in self.rules:
+
+                    # The patterns are slow on long sentences, so skip the
+                    # ones whose verb is not there.
+                    if self.rule_words[pattern] not in lowered:
+                        continue
+
 
 
 
@@ -1210,8 +1314,6 @@ class ConceptRelationBuilder:
 
                         if self.has_stronger_relation(
 
-                            relation_keys,
-
                             source.id,
 
                             target.id
@@ -1286,6 +1388,5 @@ class ConceptRelationBuilder:
 
 
         return relations
-
 
 

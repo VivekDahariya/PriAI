@@ -116,73 +116,25 @@ class ConceptGraphOptimizer:
     ):
 
 
-        strong_graph = {}
+        # Concepts joined by strong relations, directly or through others,
+        # end up in the same group.
+        group = {}
 
+        def find_group(concept_id):
+
+            while group.setdefault(concept_id, concept_id) != concept_id:
+                group[concept_id] = group[group[concept_id]]
+                concept_id = group[concept_id]
+
+            return concept_id
 
         for relation in relations:
 
+            if relation.relation != "related_to":
 
-            if relation.relation == "related_to":
-                continue
-
-
-            strong_graph.setdefault(
-                relation.source,
-                []
-            ).append(
-                relation.target
-            )
-
-
-            strong_graph.setdefault(
-                relation.target,
-                []
-            ).append(
-                relation.source
-            )
-
-
-
-        def connected_by_strong_path(
-            start,
-            target,
-            visited=None
-        ):
-
-
-            if visited is None:
-                visited = set()
-
-
-            if start == target:
-                return True
-
-
-            visited.add(start)
-
-
-
-            for neighbour in strong_graph.get(
-                start,
-                []
-            ):
-
-
-                if neighbour in visited:
-                    continue
-
-
-                if connected_by_strong_path(
-                    neighbour,
-                    target,
-                    visited
-                ):
-
-                    return True
-
-
-            return False
-
+                group[find_group(relation.source)] = find_group(
+                    relation.target
+                )
 
 
         filtered = []
@@ -202,10 +154,7 @@ class ConceptGraphOptimizer:
 
 
 
-            if connected_by_strong_path(
-                relation.source,
-                relation.target
-            ):
+            if find_group(relation.source) == find_group(relation.target):
 
                 continue
 
