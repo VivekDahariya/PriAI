@@ -1,0 +1,219 @@
+@import '@fontsource/anek-latin/400.css';
+@import '@fontsource/anek-latin/500.css';
+@import '@fontsource/anek-latin/600.css';
+@import '@fontsource/anek-latin/700.css';
+@import 'tailwindcss';
+
+/* static: also keep colors that only the code uses, like those of the books. */
+@theme static {
+  --font-sans: 'Anek Latin', system-ui, sans-serif;
+
+  --color-ground: #f3f5f9;
+  --color-panel: #ffffff;
+  --color-ink: #17223b;
+  --color-soft: #46526e;
+  --color-line: #cdd4e2;
+  --color-field: #6b7690;
+  --color-blue: #2342c9;
+  --color-button: #2342c9;
+  --color-warning: #9a3412;
+  --color-danger: #a11b2b;
+  --color-good: #0b625d;
+  --color-mark: #fbe3a1;
+  --color-mark-ink: #17223b;
+  --color-drop: #e4e9fa;
+  --color-drop-over: #cbd6fb;
+  --color-notice: #fff1d6;
+  --color-notice-ink: #4a3a17;
+  /* Always on the dark wall of a shelf, or as a stripe. */
+  --color-book-1: #3f5fe8;
+  --color-book-2: #12807a;
+  --color-book-3: #edb21f;
+  --color-book-4: #a2468a;
+  --color-book-5: #5f6f9c;
+  --color-side: #e3e9f5;
+  --color-wall: #1f2e57;
+  --color-bay: #131d3d;
+  --color-bay-over: #1a2751;
+  --color-lip: #3f5594;
+  --color-key-top: #ffffff;
+  --color-key-bottom: #e9eef8;
+  --color-key-edge: #b4c0da;
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  /* The app sets this from the user's choice in Settings. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-ground: #131b2e;
+      --color-panel: #1d2740;
+      --color-ink: #e9edf7;
+      --color-soft: #aab4cb;
+      --color-line: #36425f;
+      --color-field: #8490ad;
+      --color-blue: #9db0ff;
+      --color-button: #3e5ce0;
+      --color-warning: #ffb38a;
+      --color-danger: #ff9aa5;
+      --color-good: #6fd3c8;
+      --color-mark: #6b5410;
+      --color-mark-ink: #fff3cf;
+      --color-drop: #1f2c55;
+      --color-drop-over: #2c3f7d;
+      --color-notice: #3a2e12;
+      --color-notice-ink: #ffe2a6;
+      --color-side: #182138;
+      --color-wall: #1c2747;
+      --color-bay: #0c1326;
+      --color-bay-over: #121b36;
+      --color-lip: #3a4d85;
+      --color-key-top: #36456f;
+      --color-key-bottom: #2a375b;
+      --color-key-edge: #0b1122;
+    }
+  }
+
+  body {
+    @apply bg-ground font-sans text-[17px] leading-[1.45] text-ink;
+  }
+
+  ::placeholder {
+    color: var(--color-soft);
+  }
+
+  :focus-visible {
+    @apply outline-3 outline-offset-3 outline-blue;
+  }
+}
+
+@layer components {
+  /* A button that stands up from the page and goes down when it is pressed. */
+  .key {
+    --top: var(--color-key-top);
+    --bottom: var(--color-key-bottom);
+    --edge: var(--color-key-edge);
+    --shine: rgb(255 255 255 / 0.25);
+    --depth: 4px;
+
+    @apply inline-flex cursor-pointer items-center justify-center rounded-xl text-center font-semibold text-ink;
+    background: linear-gradient(var(--top), var(--bottom));
+    box-shadow:
+      inset 0 1px 0 var(--shine),
+      0 var(--depth) 0 var(--edge),
+      0 calc(var(--depth) * 2) 12px rgb(10 18 45 / 0.2);
+    transition:
+      transform 80ms,
+      box-shadow 80ms,
+      filter 150ms;
+  }
+
+  .key-blue {
+    --top: #4767ee;
+    --bottom: #2342c9;
+    --edge: #142a8c;
+    color: #ffffff;
+  }
+
+  .key-yellow {
+    --top: #ffd566;
+    --bottom: #edb21f;
+    --edge: #a87706;
+    --shine: rgb(255 255 255 / 0.6);
+    color: #17223b;
+  }
+
+  /* The chosen one of several. It stays down. */
+  .key-on {
+    --top: var(--color-drop-over);
+    --bottom: var(--color-drop);
+    --depth: 1px;
+    --edge: var(--color-blue);
+    transform: translateY(3px);
+  }
+
+  .key-danger {
+    color: var(--color-danger);
+  }
+
+  /* On the dark wall, the edge has to be darker than the wall. */
+  .on-wall .key:not(.key-blue, .key-yellow) {
+    --edge: #0c1530;
+  }
+
+  .key:hover:enabled {
+    filter: brightness(1.06);
+  }
+
+  .key:active:enabled {
+    transform: translateY(calc(var(--depth) - 1px));
+    box-shadow:
+      inset 0 1px 0 var(--shine),
+      0 1px 0 var(--edge);
+  }
+
+  .key:disabled {
+    transform: translateY(calc(var(--depth) - 1px));
+    background: var(--color-line);
+    box-shadow: none;
+    color: var(--color-soft);
+    cursor: default;
+  }
+
+  /* Something to type in lies deeper than the page. */
+  .well {
+    @apply rounded-[10px] border-[1.5px] border-field bg-panel;
+    box-shadow: inset 0 3px 5px rgb(10 18 45 / 0.12);
+  }
+
+  .well:focus-visible {
+    outline-offset: -1px;
+  }
+
+  /* The place on a shelf where books stand, and the board under them. */
+  .bay {
+    @apply rounded-t-md bg-bay;
+    box-shadow:
+      inset 0 16px 22px rgb(0 0 0 / 0.45),
+      inset 12px 0 16px -8px rgb(0 0 0 / 0.5),
+      inset -12px 0 16px -8px rgb(0 0 0 / 0.5);
+  }
+
+  .board {
+    @apply rounded-b-[3px];
+    background: linear-gradient(#5d75b8, #3a4f8c);
+    box-shadow: 0 8px 12px rgb(0 0 0 / 0.35);
+  }
+
+  .spine {
+    background-image: linear-gradient(
+      to right,
+      rgb(0 0 0 / 0.28),
+      rgb(255 255 255 / 0.14) 20%,
+      transparent 45%,
+      rgb(0 0 0 / 0.24)
+    );
+  }
+
+  .plate {
+    @apply rounded-lg text-ink;
+    background: linear-gradient(var(--color-key-top), var(--color-key-bottom));
+    box-shadow:
+      0 3px 0 var(--color-key-edge),
+      0 6px 10px rgb(0 0 0 / 0.3);
+  }
+
+  .card {
+    @apply rounded-[14px] border border-line bg-panel;
+    box-shadow: 0 3px 0 var(--color-line);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .key {
+      transition: none;
+    }
+  }
+}
