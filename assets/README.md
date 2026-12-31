@@ -1,5 +1,4 @@
 # Assets
 
-Project assets including logos, icons, screenshots, UI mockups, and promotional images.
-
-Status: 🚧 Under Development
+- `icon.svg` – the icon, and `icon.icns` for the Mac app
+- `screenshots` – pictures for the README
